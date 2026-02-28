@@ -42,6 +42,27 @@ th {
 
 <h2>All Users History</h2>
 
+<div style="margin-bottom: 20px; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 6px rgba(0,0,0,0.1);">
+    <div style="display: flex; gap: 30px; flex-wrap: wrap;">
+        <label>
+            Số lượng người chơi:
+            <input type="number" 
+                min="1" 
+                max="20" 
+                value="10"
+                id="numPlayersInput"
+                onchange="saveNumPlayers(this.value)"
+                style="width:80px; padding:5px; font-size:14px;"/>
+        </label>
+        
+        <label>
+            Chọn Q rô:
+            <select id="qroSelect" onchange="saveQroPlayer(this.value)" style="padding:5px; font-size:14px;">
+            </select>
+        </label>
+    </div>
+</div>
+
 <div style="overflow:auto;">
     <table id="historyTable"></table>
 </div>
@@ -60,6 +81,23 @@ th {
 
 const ranks = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
 const maxTurns = 9;
+
+let numPlayers = parseInt(localStorage.getItem("numPlayers") || "10");
+let qroPlayer = parseInt(localStorage.getItem("qroPlayer") || "1");
+
+function saveNumPlayers(value) {
+    numPlayers = parseInt(value) || 10;
+    localStorage.setItem("numPlayers", numPlayers);
+    renderHistory();
+    renderAnnouncement();
+}
+
+function saveQroPlayer(value) {
+    qroPlayer = parseInt(value) || 1;
+    localStorage.setItem("qroPlayer", qroPlayer);
+    renderHistory();
+    renderAnnouncement();
+}
 
 function saveName(userIndex, value) {
     localStorage.setItem("user_name_" + userIndex, value);
@@ -141,8 +179,22 @@ function removeCardFromTurn(savedData, turn, card) {
 function renderHistory() {
     const table = document.getElementById("historyTable");
     table.innerHTML = "";
+    
+    // Update input value
+    document.getElementById("numPlayersInput").value = numPlayers;
+    
+    // Update select options
+    const qroSelect = document.getElementById("qroSelect");
+    qroSelect.innerHTML = "";
+    for (let i = 1; i <= numPlayers; i++) {
+        const option = document.createElement("option");
+        option.value = i;
+        option.textContent = "User " + i;
+        if (i === qroPlayer) option.selected = true;
+        qroSelect.appendChild(option);
+    }
 
-    const pointMap = { "A":1, "J":11, "Q":20, "K":13 };
+    const pointMap = { "A":1, "J":11, "Q":20, "K":13, "Joker":0 };
 
     let headerRow = "<tr><th>Name</th><th>User</th>";
     for (let t = 1; t <= maxTurns; t++) {
@@ -151,13 +203,15 @@ function renderHistory() {
     headerRow += `<th>Remaining</th><th>Remain Point</th></tr>`;
     table.innerHTML += headerRow;
 
-    for (let i = 1; i <= 10; i++) {
+    for (let i = 1; i <= numPlayers; i++) {
 
         const username = "user" + i;
         const savedData = JSON.parse(localStorage.getItem("cardGame_" + username) || "{}");
         const savedName = localStorage.getItem("user_name_" + i) || "";
 
-        let row = `<tr>`;
+        const isQro = (i === qroPlayer);
+        const rowBgColor = isQro ? "#fff3cd" : "white";
+        let row = `<tr style="background-color: ${rowBgColor};">`;
 
         row += `
         <td>
@@ -167,7 +221,7 @@ function renderHistory() {
                 style="width:100px; font-size:12px;"/>
         </td>`;
 
-        row += `<td>${username}</td>`;
+        row += `<td>${username}${isQro ? " 👑" : ""}</td>`;
 
         let usedCards = [];
 
@@ -201,23 +255,31 @@ function renderHistory() {
         }
 
         const fullDeck = ranks.map(r => r + " ♦");
+        
+        // Thêm Joker cho Q rô
+        if (isQro) {
+            fullDeck.push("Joker ♦");
+        }
+        
         const remainingCards = fullDeck.filter(card => !usedCards.includes(card));
 
         let remainPoint = 0;
         remainingCards.forEach(card => {
             const rank = card.split(" ")[0];
-            remainPoint += pointMap[rank] ? pointMap[rank] : parseInt(rank);
+            remainPoint += pointMap[rank] !== undefined ? pointMap[rank] : parseInt(rank);
         });
 
         let remainHTML = "";
         remainingCards.forEach(card => {
+            const isJoker = card.includes("Joker");
+            const bgColor = isJoker ? "#dc3545" : "#1976d2";
             remainHTML += `
                 <div draggable="true"
                     ondragstart="drag(event)"
                     data-card="${card}"
                     data-user="${i}"
                     data-fromturn="remain"
-                    style="display:inline-block;margin:2px;padding:3px 6px;background:#1976d2;color:white;border-radius:4px;font-size:11px;cursor:grab;">
+                    style="display:inline-block;margin:2px;padding:3px 6px;background:${bgColor};color:white;border-radius:4px;font-size:11px;cursor:grab;font-weight:${isJoker ? 'bold' : 'normal'};">
                     ${card}
                 </div>`;
         });
@@ -243,91 +305,82 @@ function renderHistory() {
     }
 }
 
+function getTurnResult(savedData, turn, pointMap) {
+    const cards = (savedData.history && savedData.history[turn])
+        ? savedData.history[turn].split(",").map(c => c.trim())
+        : [];
+
+    let total = 0;
+    const ranksPlayed = cards.map(c => c.split(" ")[0]);
+    cards.forEach(card => {
+        const rank = card.split(" ")[0];
+        total += pointMap[rank] !== undefined ? pointMap[rank] : parseInt(rank);
+    });
+
+    const has234 =
+        ranksPlayed.length === 3 &&
+        ranksPlayed.includes("2") &&
+        ranksPlayed.includes("3") &&
+        ranksPlayed.includes("4");
+    const onlyJ =
+        ranksPlayed.length === 1 &&
+        ranksPlayed[0] === "J";
+    const hasJoker = ranksPlayed.includes("Joker");
+
+    if (has234) total = 12; // adjust score rule
+
+    let result, color, specialNote = "";
+    if (has234) {
+        result = "Trắng"; color = "green"; specialNote = " (Bộ 2-3-4)";
+    } else if (onlyJ) {
+        result = "Đen"; color = "black"; specialNote = " (Chỉ J)";
+    } else {
+        result = total <= 9 ? "Đen" : "Trắng";
+        color = total <= 9 ? "black" : "green";
+    }
+
+    if (turn && hasJoker && result === "Trắng" && savedData.isQro) {
+        result = "Đen"; color = "black"; specialNote = " (Dùng Joker)";
+    }
+
+    return { total, result, color, specialNote };
+}
+
 function renderAnnouncement() {
 
-    const pointMap = { "A":1, "J":11, "Q":20, "K":13 };
-
+    const pointMap = { "A":1, "J":11, "Q":20, "K":13, "Joker":0 };
     let html = "";
 
     for (let turn = 1; turn <= maxTurns; turn++) {
-
         html += `<b>Kết quả Turn ${turn}:</b><br><br>`;
 
-        for (let i = 1; i <= 10; i++) {
-
+        for (let i = 1; i <= numPlayers; i++) {
             const username = "user" + i;
             const savedData = JSON.parse(localStorage.getItem("cardGame_" + username) || "{}");
+            savedData.isQro = (i === qroPlayer);
 
-            let total = 0;
-            let ranksPlayed = [];
-            let usedCards = [];
+            const { result, color, specialNote } = getTurnResult(savedData, turn, pointMap);
 
-            // ===== TÍNH TOTAL CỦA TURN =====
-            if (savedData.history && savedData.history[turn]) {
-
-                const cards = savedData.history[turn].split(",").map(c => c.trim());
-
-                cards.forEach(card => {
-                    const rank = card.split(" ")[0];
-                    ranksPlayed.push(rank);
-                    total += pointMap[rank] ? pointMap[rank] : parseInt(rank);
-                });
-            }
-
-            // ===== LUẬT ĐẶC BIỆT =====
-
-            const has234 =
-                ranksPlayed.length === 3 &&
-                ranksPlayed.includes("2") &&
-                ranksPlayed.includes("3") &&
-                ranksPlayed.includes("4");
-
-            const onlyJ =
-                ranksPlayed.length === 1 &&
-                ranksPlayed[0] === "J";
-
-            let result = "";
-            let color = "";
-            let specialNote = "";
-
-            if (has234) {
-                result = "Trắng";
-                color = "green";
-                specialNote = " (Bộ 2-3-4)";
-            }
-            else if (onlyJ) {
-                result = "Đen";
-                color = "black";
-                specialNote = " (Chỉ J)";
-            }
-            else {
-                result = total <= 9 ? "Đen" : "Trắng";
-                color = total <= 9 ? "black" : "green";
-            }
-
-            // ===== TÍNH REMAIN POINT (GIỐNG BẢNG TRÊN) =====
-
+            // compute remain point up to this turn only
             const ranks = ["A","2","3","4","5","6","7","8","9","10","J","Q","K"];
             const fullDeck = ranks.map(r => r + " ♦");
-
-            // collect all used cards
+            if (i === qroPlayer) fullDeck.push("Joker ♦");
+            let usedCards = [];
             if (savedData.history) {
-                Object.values(savedData.history).forEach(turnValue => {
-                    const cards = turnValue.split(",").map(c => c.trim());
-                    cards.forEach(c => usedCards.push(c));
+                Object.keys(savedData.history).forEach(key => {
+                    const turnNum = parseInt(key);
+                    if (turnNum <= turn) {
+                        const tv = savedData.history[key];
+                        tv.split(",").map(c => c.trim()).forEach(c => usedCards.push(c));
+                    }
                 });
             }
-
-            const remainingCards = fullDeck.filter(card => !usedCards.includes(card));
-
+            const remainingCards = fullDeck.filter(c => !usedCards.includes(c));
             let remainPoint = 0;
             remainingCards.forEach(card => {
                 const rank = card.split(" ")[0];
-                remainPoint += pointMap[rank] ? pointMap[rank] : parseInt(rank);
+                remainPoint += pointMap[rank] !== undefined ? pointMap[rank] : parseInt(rank);
             });
-
-            // ===== XÁC ĐỊNH MỐC =====
-
             let grade = "";
             if (remainPoint >= 80) grade = "A";
             else if (remainPoint >= 60) grade = "B";
